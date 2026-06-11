@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Integration Calculator</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/11.8.0/math.js"></script>
+    <style>
+        * {
+            box-style: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        body {
+            display: flex;
+            height: 100vh;
+            background-color: #f5f5f7;
+            color: #333;
+            overflow: hidden;
+        }
+
+        /* Sidebar Styling */
+        #sidebar {
+            width: 320px;
+            background: #ffffff;
+            box-shadow: 2px 0 10px rgba(0,0,0,0.05);
+            padding: 25px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            z-index: 10;
+        }
+
+        h2 {
+            font-size: 1.4rem;
+            color: #1d1d1f;
+            margin-bottom: 5px;
+        }
+
+        .input-group {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        label {
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: #6e6e73;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        input {
+            padding: 12px;
+            border: 1px solid #d2d2d7;
+            border-radius: 8px;
+            font-size: 1rem;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        input:focus {
+            border-color: #0071e3;
+        }
+
+        .bounds-group {
+            display: flex;
+            gap: 15px;
+        }
+
+        .bounds-group .input-group {
+            flex: 1;
+        }
+
+        /* Results Panel */
+        #results {
+            margin-top: auto;
+            background: #f5f5f7;
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid #e5e5ea;
+        }
+
+        .result-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 8px;
+            font-size: 0.95rem;
+        }
+
+        .result-row:last-child {
+            margin-bottom: 0;
+        }
+
+        .result-val {
+            font-weight: bold;
+            color: #0071e3;
+        }
+
+        #error-msg {
+            color: #ff3b30;
+            font-size: 0.85rem;
+            margin-top: 5px;
+            display: none;
+        }
+
+        /* Canvas/Graphing Area */
+        #graph-container {
+            flex: 1;
+            position: relative;
+            background: #fafafa;
+        }
+
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        .instructions {
+            font-size: 0.8rem;
+            color: #86868b;
+            line-height: 1.4;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="sidebar">
+        <div>
+            <h2>Definite Integral</h2>
+            <p class="instructions">Enter a function of x and integration bounds to visualize the area.</p>
+        </div>
+
+        <div class="input-group">
+            <label for="function-input">Function f(x)</label>
+            <input type="text" id="function-input" value="x^2 - 2*x + 1" placeholder="e.g., sin(x), x^2">
+            <div id="error-msg">Invalid mathematical expression.</div>
+        </div>
+
+        <div class="bounds-group">
+            <div class="input-group">
+                <label for="bound-a">Lower Bound (a)</label>
+                <input type="number" id="bound-a" value="0" step="any">
+            </div>
+            <div class="input-group">
+                <label for="bound-b">Upper Bound (b)</label>
+                <input type="number" id="bound-b" value="3" step="any">
+            </div>
+        </div>
+
+        <div class="instructions">
+            <strong>Supported syntax:</strong><br>
+            • Powers: <code>x^2</code><br>
+            • Trig: <code>sin(x)</code>, <code>cos(x)</code><br>
+            • Constants: <code>pi</code>, <code>e</code><br>
+            • Operations: <code>*</code>, <code>/</code>, <code>+</code>, <code>-</code>
+        </div>
+
+        <div id="results">
+            <div class="result-row">
+                <span>Approx. Area:</span>
+                <span id="area-val" class="result-val">0</span>
+            </div>
+        </div>
+    </div>
+
+    <div id="graph-container">
+        <canvas id="graphCanvas"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('graphCanvas');
+        const ctx = canvas.getContext('2d');
+        const funcInput = document.getElementById('function-input');
+        const boundAInput = document.getElementById('bound-a');
+        const boundBInput = document.getElementById('bound-b');
+        const areaVal = document.getElementById('area-val');
+        const errorMsg = document.getElementById('error-msg');
+
+        // Graph view parameters (Cartesian coordinates system window)
+        let minX = -5, maxX = 5;
+        let minY = -5, maxY = 5;
+
+        // Setup resize handling
+        function resizeCanvas() {
+            canvas.width = canvas.clientWidth * window.devicePixelRatio;
+            canvas.height = canvas.clientHeight * window.devicePixelRatio;
+            ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+            draw();
+        }
+        window.addEventListener('resize', resizeCanvas);
+
+        // Coordinate Conversions: Math coordinates -> Canvas pixels
+        function toScreenX(mathX) {
+            const width = canvas.width / window.devicePixelRatio;
+            return ((mathX - minX) / (maxX - minX)) * width;
+        }
+
+        function toScreenY(mathY) {
+            const height = canvas.height / window.devicePixelRatio;
+            return height - ((mathY - minY) / (maxY - minY)) * height;
+        }
+
+        // Numerical Integration using Simpson's Rule
+        function calculateIntegral(f, a, b, n = 1000) {
+            if (a === b) return 0;
+            // Handle reversed bounds smoothly
+            let switchSign = 1;
+            if (a > b) {
+                let temp = a; a = b; b = temp;
+                switchSign = -1;
+            }
+
+            const h = (b - a) / n;
+            let sum = f(a) + f(b);
+
+            for (let i = 1; i < n; i++) {
+                let x = a + i * h;
+                sum += (i % 2 === 0) ? 2 * f(x) : 4 * f(x);
+            }
+            return (h / 3) * sum * switchSign;
+        }
+
+        // Core Drawing Loop
+        function draw() {
+            const width = canvas.width / window.devicePixelRatio;
+            const height = canvas.height / window.devicePixelRatio;
+            
+            // Clear canvas
+            ctx.clearRect(0, 0, width, height);
+
+            // 1. Draw Grid Lines & Axes
+            ctx.strokeStyle = '#e5e5ea';
+            ctx.lineWidth = 1;
+            
+            // Vertical grid lines
+            for (let x = Math.floor(minX); x <= Math.ceil(maxX); x++) {
+                let screenX = toScreenX(x);
+                ctx.beginPath();
+                ctx.moveTo(screenX, 0);
+                ctx.lineTo(screenX, height);
+                ctx.stroke();
+            }
+            // Horizontal grid lines
+            for (let y = Math.floor(minY); y <= Math.ceil(maxY); y++) {
+                let screenY = toScreenY(y);
+                ctx.beginPath();
+                ctx.moveTo(0, screenY);
+                ctx.lineTo(width, screenY);
+                ctx.stroke();
+            }
+
+            // Draw X and Y Axes lines
+            ctx.strokeStyle = '#8e8e93';
+            ctx.lineWidth = 2;
+            
+            // X-Axis
+            let originY = toScreenY(0);
+            ctx.beginPath();
+            ctx.moveTo(0, originY);
+            ctx.lineTo(width, originY);
+            ctx.stroke();
+
+            // Y-Axis
+            let originX = toScreenX(0);
+            ctx.beginPath();
+            ctx.moveTo(originX, 0);
+            ctx.lineTo(originX, height);
+            ctx.stroke();
+
+            // Axis labels numbers
+            ctx.fillStyle = '#8e8e93';
+            ctx.font = '10px sans-serif';
+            for (let x = Math.floor(minX); x <= Math.ceil(maxX); x++) {
+                if(x !== 0) ctx.fillText(x, toScreenX(x) + 2, originY - 4);
+            }
+            for (let y = Math.floor(minY); y <= Math.ceil(maxY); y++) {
+                if(y !== 0) ctx.fillText(y, originX + 4, toScreenY(y) - 2);
+            }
+
+            // 2. Parse and Compile expression via math.js
+            let expr;
+            try {
+                expr = math.compile(funcInput.value);
+                // Test calculation to verify variable matching
+                expr.evaluate({x: 0});
+                errorMsg.style.display = 'none';
+            } catch (e) {
+                errorMsg.style.display = 'block';
+                return; // Stop rendering if equation breaks
+            }
+
+            const f = (xVal) => {
+                try {
+                    let res = expr.evaluate({x: xVal});
+                    return typeof res === 'number' ? res : NaN;
+                } catch { return NaN; }
+            };
+
+            const a = parseFloat(boundAInput.value) || 0;
+            const b = parseFloat(boundBInput.value) || 0;
+
+            // 3. Compute and Show Area Answer
+            const totalArea = calculateIntegral(f, a, b);
+            areaVal.textContent = isNaN(totalArea) ? "Error" : totalArea.toFixed(4);
+
+            // 4. Draw Shaded Area Under the Curve (Integration Domain)
+            if (!isNaN(a) && !isNaN(b) && a !== b) {
+                ctx.fillStyle = 'rgba(0, 113, 227, 0.25)'; // Light blue transparent area
+                ctx.beginPath();
+                
+                let startX = Math.min(a, b);
+                let endX = Math.max(a, b);
+                
+                // Move to starting baseline point (startX, 0)
+                ctx.moveTo(toScreenX(startX), toScreenY(0));
+
+                // Trace along the curve
+                const step = (endX - startX) / 200;
+                for (let x = startX; x <= endX; x += step) {
+                    let y = f(x);
+                    if (!isNaN(y)) {
+                        ctx.lineTo(toScreenX(x), toScreenY(y));
+                    }
+                }
+                // Handle last point precisely
+                let finalY = f(endX);
+                if (!isNaN(finalY)) ctx.lineTo(toScreenX(endX), toScreenY(finalY));
+
+                // Close the polygon back to baseline (endX, 0)
+                ctx.lineTo(toScreenX(endX), toScreenY(0));
+                ctx.closePath();
+                ctx.fill();
+
+                // Draw vertical limit line indicators
+                ctx.strokeStyle = '#0071e3';
+                ctx.lineWidth = 1.5;
+                ctx.setLineDash([4, 4]); // Dashed bounding lines
+                
+                ctx.beginPath();
+                ctx.moveTo(toScreenX(a), toScreenY(0));
+                ctx.lineTo(toScreenX(a), toScreenY(f(a) || 0));
+                ctx.moveTo(toScreenX(b), toScreenY(0));
+                ctx.lineTo(toScreenX(b), toScreenY(f(b) || 0));
+                ctx.stroke();
+                ctx.setLineDash([]); // Reset line dash
+            }
+
+            // 5. Plot the Function Curve Line
+            ctx.strokeStyle = '#ff453a'; // Vibrant red line for function
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            
+            let initialPoint = true;
+            const resolution = width; // Draw point by point for every horizontal pixel
+            for (let i = 0; i <= resolution; i++) {
+                let mathX = minX + (i / resolution) * (maxX - minX);
+                let mathY = f(mathX);
+
+                if (!isNaN(mathY) && isFinite(mathY)) {
+                    let screenX = toScreenX(mathX);
+                    let screenY = toScreenY(mathY);
+
+                    // Avoid painting way outside visible boundary arrays
+                    if (screenY >= -100 && screenY <= height + 100) {
+                        if (initialPoint) {
+                            ctx.moveTo(screenX, screenY);
+                            initialPoint = false;
+                        } else {
+                            ctx.lineTo(screenX, screenY);
+                        }
+                    } else {
+                        initialPoint = true; // Break paths if jumping infinitely
+                    }
+                } else {
+                    initialPoint = true;
+                }
+            }
+            ctx.stroke();
+        }
+
+        // Event listeners to redraw dynamically when parameters modify
+        funcInput.addEventListener('input', draw);
+        boundAInput.addEventListener('input', draw);
+        boundBInput.addEventListener('input', draw);
+
+        // Initialize Canvas layout on launch
+        resizeCanvas();
+    </script>
+</body>
+</html>
